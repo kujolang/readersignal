@@ -22,8 +22,10 @@ func ensure_tree(path) {
 export func validate_state_path(path) {
     if type(path) != "string" || trim(path) == "" { return "state path is empty or invalid" }
     for part in split(replace_str(path, "\\", "/"), "/") { if part == ".." { return "state path traversal is not allowed" } }
-    if file_exists(path) && path_is_symlink(path) { return "state directory symlinks are not allowed" }
-    if file_exists(path) && !path_is_dir(path) { return "state path is not a directory" }
+    if occupied(path) {
+        if path_is_symlink(path) { return "state directory symlinks are not allowed" }
+        if !path_is_dir(path) { return "state path is not a directory" }
+    }
     return ""
 }
 
@@ -44,7 +46,7 @@ func prepare_state(state, metadata, create) {
         if path_is_symlink(dir) || !path_is_dir(dir) { return storage_error("unsafe_state","managed state paths must be regular directories") }
     }
     path := join_path(state, "metadata.json")
-    if file_exists(path) {
+    if occupied(path) {
         if path_is_symlink(path) || !path_is_file(path) { return {"ok": false, "code": "unsafe_state", "error": "metadata must be a regular non-symlink file"} }
         if file_size(path) > 65536 { return {"ok": false, "code": "metadata_too_large", "error": "metadata exceeds 64 KiB"} }
         parsed := parse_object(read_file_beneath(state,"metadata.json",65536), "state metadata"); if !parsed["ok"] { return parsed }
@@ -120,8 +122,8 @@ func begin_evidence(state,id,serialized,event_text,checksum) {
     mut result := {}
     try {
         if intent_exists(state,id) { result = storage_error("recovery_required","pending or legacy intent exists; inspect with recover --id " + id) }
-        else if file_exists(record_path(state,id)) { result = storage_error("duplicate_id","record already exists: " + id) }
-        else if file_exists(event_path_for(state,record)) { result = storage_error("history_conflict","audit history event already exists") }
+        else if occupied(record_path(state,id)) { result = storage_error("duplicate_id","record already exists: " + id) }
+        else if occupied(event_path_for(state,record)) { result = storage_error("history_conflict","audit history event already exists") }
         else {
             write_file_atomic_beneath(state,"locks/" + id + ".lock",to_json(journal) + "\n",false)
             result = sync_phase(state,"locks","intent")
@@ -300,7 +302,7 @@ func read_record(state, id, checksum) {
 
 export func load_record(state, id) {
     state_error := validate_state_path(state); if state_error != "" { return {"ok": false, "code": "unsafe_state", "error": state_error} }
-    dir := records_dir(state); if file_exists(dir) && (path_is_symlink(dir) || !path_is_dir(dir)) { return {"ok": false, "code": "unsafe_state", "error": "records path must be a regular directory"} }
+    dir := records_dir(state); if occupied(dir) && (path_is_symlink(dir) || !path_is_dir(dir)) { return {"ok": false, "code": "unsafe_state", "error": "records path must be a regular directory"} }
     result := read_record(state, id, true)
     if !result["ok"] { return result }
     return {"ok": true, "value": result["value"], "checksum": result["checksum"]}
@@ -310,7 +312,7 @@ func read_record_page(state, kind, after, limit, include_checksums) {
     mut records := []; mut warnings := []; mut truncated := false; mut scanned := 0; mut bytes := 0; mut cursor := after
     mut checksums := {}; mut read_bytes := 0
     state_error := validate_state_path(state); if state_error != "" { return {"records": records, "warnings": [{"id": "", "code": "unsafe_state", "error": state_error}], "truncated": false} }
-    dir := records_dir(state); if file_exists(dir) && (path_is_symlink(dir) || !path_is_dir(dir)) { return {"records": records, "warnings": [{"id": "", "code": "unsafe_state", "error": "records path must be a regular directory"}], "truncated": false} }; if !path_is_dir(dir) { return {"records": records, "warnings": warnings, "truncated": false} }
+    dir := records_dir(state); if occupied(dir) && (path_is_symlink(dir) || !path_is_dir(dir)) { return {"records": records, "warnings": [{"id": "", "code": "unsafe_state", "error": "records path must be a regular directory"}], "truncated": false} }; if !path_is_dir(dir) { return {"records": records, "warnings": warnings, "truncated": false} }
     filename_after := ""; if after != "" { filename_after = after + ".json" }
     page := list_dir_page(dir,filename_after,1000,".json")
     truncated = page["truncated"]

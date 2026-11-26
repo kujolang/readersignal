@@ -50,6 +50,19 @@ rejected := dispatch("export",opts(["--state",root,"--output",dangling,"--force"
 check(link.exitcode == 0 && !rejected["ok"] && rejected["code"] == "unsafe_output" && path_is_symlink(dangling), "force preserves a dangling output link")
 missing_parent := dispatch("export",opts(["--state",root,"--output",output+".missing/file.json","--dry-run"]))
 check(!missing_parent["ok"] && !path_is_dir(output+".missing"), "export preview checks the actual parent without writing")
+dangling_state := root+"-dangling-state"
+link = spawn_process(["ln","-s",root+"-absent-state",dangling_state],{"timeout_ms":5000,"max_output_bytes":1024})
+unhealthy := dispatch("doctor",opts(["--state",dangling_state]))
+check(link.exitcode == 0 && !unhealthy["ok"] && unhealthy["code"] == "unsafe_state","dangling state is not reported as healthy")
+dangling_layout := root+"-dangling-layout"
+create_dir(dangling_layout)
+link = spawn_process(["ln","-s",root+"-absent-records",dangling_layout+"/records"],{"timeout_ms":5000,"max_output_bytes":1024})
+unreadable := dispatch("report",opts(["--state",dangling_layout]))
+check(link.exitcode == 0 && !unreadable["ok"] && unreadable["code"] == "unsafe_state","dangling records directory is not an empty report")
+dangling_record := root+"/records/snapshot-dangling.json"
+link = spawn_process(["ln","-s",root+"-absent-record",dangling_record],{"timeout_ms":5000,"max_output_bytes":1024})
+blocked := dispatch("snapshot",opts(["--state",root,"--actor","auditor","--input","fixtures/core.json","--id","snapshot-dangling"]))
+check(link.exitcode == 0 && !blocked["ok"] && blocked["code"] == "duplicate_id" && !file_exists(root+"/locks/snapshot-dangling.lock"),"dangling record conflicts before write intent publication")
 write_file(root + "/metadata.json","{\"tool\":\"foreign\",\"contract_version\":\"1.0.0\"}",true)
 check(!dispatch("snapshot",opts(["--state",root,"--input","fixtures/core.json","--actor","analyst","--dry-run"]))["ok"], "dry run validates existing state compatibility")
 print(to_string(passed) + " passed; " + to_string(failed) + " failed")

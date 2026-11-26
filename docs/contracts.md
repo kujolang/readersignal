@@ -17,12 +17,12 @@ Hardening contracts add identifier-free aggregate adapter conformance, policy-ve
   corrupt filenames, and is never used as a filesystem path. Empty filtered pages
   can still be truncated. Continue until `truncated` is false.
 - Pages examine at most 1,000 candidates and retain at most 4 MiB of record source
-  bytes, in addition to the requested 1..1,000 result count. Directory enumeration time
+  bytes, in addition to the requested 1..1,000 result count. Filtered and malformed reads are also bounded. Scanning stops after 8 MiB, with at most one extra 1 MiB record. Directory enumeration time
   remains proportional to directory size; name buffering is capped at 1,001. Export enforces 8 MiB for both stdout
   and file destinations; smaller pages can be requested with `--limit`.
 - `validate` checks creation-event identity/checksum and returns
   `validation_incomplete` when another page remains. Resume using `--after` and
-  `next_cursor`; success concerns that completed page, not earlier pages.
+  `next_cursor`; success concerns that completed page. Each audit check uses the digest of the record bytes validated on that page.
   `doctor` returns `inspection_incomplete` rather than a whole-state health claim
   when its page is truncated. Neither command reconstructs missing evidence.
 - Record schema accepts existing 0.1.0/0.2.0 and current 0.3.0 records under contract
@@ -67,7 +67,8 @@ return `record_read_failed` without dropping the rest of a list page.
 
 `backup --id ID --output FILE` preserves an exact original record/event pair.
 `restore --id ID --input FILE --actor ID` restores it without overwriting evidence.
-The commands, checkpoint format, 4 MiB restore input bound, new runtime pin and
+Before writing, backup and restore check the saved record fields and domain rules. An external artifact remains subject to the normal validation command.
+The checkpoint format, 4 MiB restore input bound, runtime pin and
 `durability_unconfirmed` phase receipt are specified in
 [durability and backups](audits/durability-and-backups.md). Existing record and
 configuration formats are unchanged.

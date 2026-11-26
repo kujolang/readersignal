@@ -2,7 +2,7 @@ from src.args import parse_args
 from src.common import get, has, canonical_json, parse_object, safe_id, valid_timestamp, find_sensitive_key, bounded_int, envelope, utf8_size, safe_cursor
 from src.profile import profile
 from src.domain import record_type, id_prefix, validate_command
-from src.storage import initialize, save_new, load_record, list_records, validate_state_path, verify_record_history, inspect_state, recover_record, recovery_status, backup_record, restore_record
+from src.storage import initialize, save_new, load_record, list_records, list_records_with_checksums, validate_state_path, verify_record_history, inspect_state, recover_record, recovery_status, backup_record, restore_record
 
 func flag(parsed, name, fallback) {
     if has_key(parsed["flags"], name) == 1 { return parsed["flags"][name] }
@@ -202,8 +202,12 @@ export func dispatch(command, parsed) {
         id := flag(parsed, "id", "")
         if id != "" { loaded := load_record(state, id); if !loaded["ok"] { return loaded }; checked := validate_record(loaded["value"], p); if !checked["ok"] { return checked }; history := verify_record_history(state, loaded["value"], loaded["checksum"]); if !history["ok"] { return history }; return {"ok": true, "value": {"valid": true, "id": id, "checksum": loaded["checksum"]}} }
         after := flag(parsed, "after", ""); if !safe_cursor(after) { return {"ok":false,"code":"unsafe_cursor","error":"invalid validation cursor"} }
-        listing := list_records(state, "", after, 1000); mut invalid := []
-        for record in listing["records"] { checked := validate_record(record, p); if checked["ok"] { checked = verify_record_history(state, record, sha256_file(join_path(state, "records/" + record["id"] + ".json"))) }; if !checked["ok"] { invalid = push(invalid, {"id": record["id"], "code": checked["code"], "error": checked["error"]}) } }
+        listing := list_records_with_checksums(state,after,1000); mut invalid := []
+        for record in listing["records"] {
+            checked := validate_record(record,p)
+            if checked["ok"] { checked = verify_record_history(state,record,listing["checksums"][record["id"]]) }
+            if !checked["ok"] { invalid = push(invalid,{"id":record["id"],"code":checked["code"],"error":checked["error"]}) }
+        }
         valid := len(invalid) == 0 && len(listing["warnings"]) == 0 && !listing["truncated"]
         mut code := null; mut error := null
         if !valid { code = "validation_failed"; error = "one or more records failed validation" }; if listing["truncated"] { code = "validation_incomplete"; error = "validation page is incomplete; continue with --after" }

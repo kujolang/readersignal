@@ -1,4 +1,4 @@
-from src.storage import initialize, list_records
+from src.storage import initialize, list_records, list_records_with_checksums
 from src.core import dispatch
 from src.args import parse_args
 mut passed := 0; mut failed := 0
@@ -37,5 +37,17 @@ page = list_records(large,"","",1000)
 check(page["truncated"] && len(page["records"]) == 4, "retained source bytes bounded")
 rest = list_records(large,"",page["next_cursor"],1000)
 check(!rest["truncated"] && len(rest["records"]) == 2, "byte-budget pagination preserves remaining records")
+checked_page := list_records_with_checksums(large,"",1000)
+retained_id := checked_page["records"][0]["id"]
+check(checked_page["checksums"][retained_id] == sha256(read_file(large+"/records/"+retained_id+".json")), "validation keeps checksum of retained source bytes")
+check(has_key(page,"checksums") == 0,"regular listing preserves public response shape")
+for i in range(6,12) {
+    id := "snapshot-mixed-" + to_string(i)
+    write_file(large+"/records/"+id+".json",repeat("x",900000),false)
+}
+filtered := list_records(large,"feedback","",1000)
+check(filtered["truncated"] && filtered["scanned"] < 12 && len(filtered["records"]) == 0, "filtered and malformed bytes share one read budget")
+filtered_rest := list_records(large,"feedback",filtered["next_cursor"],1000)
+check(!filtered_rest["truncated"] && filtered["scanned"] + filtered_rest["scanned"] == 12, "byte budget resumes without missing malformed records")
 print(to_string(passed) + " passed; " + to_string(failed) + " failed")
 if failed > 0 { exit(1) }

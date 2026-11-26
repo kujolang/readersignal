@@ -285,9 +285,9 @@ func read_record(state, id, checksum) {
     except error { return storage_error("record_read_failed","bounded record read failed: " + id) }
     size = utf8_size(contents)
     mut record := null
-    try { record = parse_json(contents) } except error { return {"ok":false,"code":"malformed_json","error":"record " + id + " is not valid JSON"} }
-    if type(record) != "dict" { return {"ok":false,"code":"invalid_shape","error":"record " + id + " must be a JSON object"} }
-    if has_key(record,"id") == 0 || record["id"] != id { return {"ok": false, "code": "id_mismatch", "error": "record id does not match filename"} }
+    try { record = parse_json(contents) } except error { return {"ok":false,"code":"malformed_json","error":"record " + id + " is not valid JSON","bytes":size} }
+    if type(record) != "dict" { return {"ok":false,"code":"invalid_shape","error":"record " + id + " must be a JSON object","bytes":size} }
+    if has_key(record,"id") == 0 || record["id"] != id { return {"ok": false, "code": "id_mismatch", "error": "record id does not match filename","bytes":size} }
     if checksum { checksum = sha256(contents) } else { checksum = null }
     return {"ok": true, "value": record, "checksum": checksum, "bytes": size}
 }
@@ -300,27 +300,42 @@ export func load_record(state, id) {
     return {"ok": true, "value": result["value"], "checksum": result["checksum"]}
 }
 
-export func list_records(state, kind, after, limit) {
+func read_record_page(state, kind, after, limit, include_checksums) {
     mut records := []; mut warnings := []; mut truncated := false; mut scanned := 0; mut bytes := 0; mut cursor := after
+    mut checksums := {}; mut read_bytes := 0
     state_error := validate_state_path(state); if state_error != "" { return {"records": records, "warnings": [{"id": "", "code": "unsafe_state", "error": state_error}], "truncated": false} }
     dir := records_dir(state); if file_exists(dir) && (path_is_symlink(dir) || !path_is_dir(dir)) { return {"records": records, "warnings": [{"id": "", "code": "unsafe_state", "error": "records path must be a regular directory"}], "truncated": false} }; if !path_is_dir(dir) { return {"records": records, "warnings": warnings, "truncated": false} }
     filename_after := ""; if after != "" { filename_after = after + ".json" }
     page := list_dir_page(dir,filename_after,1000,".json")
     truncated = page["truncated"]
     for name in page["entries"] {
+        // Allow one bounded read beyond the threshold only to avoid splitting a record.
+        if read_bytes >= 8388608 { truncated = true; break }
         id := substring(name,0,len(name) - 5)
-        loaded := read_record(state,id,false)
+        loaded := read_record(state,id,include_checksums)
         scanned = scanned + 1
+        read_bytes = read_bytes + get(loaded,"bytes",0)
         if loaded["ok"] {
             record := loaded["value"]
             if kind == "" || get(record,"record_type","") == kind {
                 if len(records) >= limit || bytes + loaded["bytes"] > 4194304 { truncated = true; break }
                 records = push(records,record); bytes = bytes + loaded["bytes"]
+                if include_checksums { checksums[id] = loaded["checksum"] }
             }
         } else { warnings = push(warnings,{"id":id,"code":loaded["code"],"error":loaded["error"]}) }
         cursor = id
     }
-    return {"records": records, "warnings": warnings, "truncated": truncated, "next_cursor": cursor, "scanned": scanned, "directory_entries_examined":page["examined_entries"], "directory_entries_buffered":page["buffered_entries"]}
+    result := {"records": records, "warnings": warnings, "truncated": truncated, "next_cursor": cursor, "scanned": scanned, "directory_entries_examined":page["examined_entries"], "directory_entries_buffered":page["buffered_entries"]}
+    if include_checksums { result["checksums"] = checksums }
+    return result
+}
+
+export func list_records(state, kind, after, limit) {
+    return read_record_page(state,kind,after,limit,false)
+}
+
+export func list_records_with_checksums(state, after, limit) {
+    return read_record_page(state,"",after,limit,true)
 }
 
 export func verify_record_history(state, record, checksum) {

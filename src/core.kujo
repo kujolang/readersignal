@@ -66,7 +66,13 @@ func artifact_metadata(path) {
     if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "unsafe_artifact", "error": "artifact must be a regular non-symlink file"} }
     bytes := file_size(path)
     if bytes > 67108864 { return {"ok": false, "code": "artifact_too_large", "error": "artifact exceeds 64 MiB"} }
-    return {"ok": true, "value": {"path": path, "sha256": sha256_file(path), "bytes": bytes}}
+    mut checksum := ""
+    try { checksum = sha256_file_range(path,0,bytes) }
+    except error { return {"ok":false,"code":"artifact_read_failed","error":"could not read the bounded artifact"} }
+    if !path_is_file(path) || path_is_symlink(path) || file_size(path) != bytes {
+        return {"ok":false,"code":"artifact_size_drift","error":"artifact changed while being read"}
+    }
+    return {"ok": true, "value": {"path": path, "sha256": checksum, "bytes": bytes}}
 }
 
 func create_record(command, parsed, config, p) {
@@ -108,8 +114,13 @@ func validate_record(record, p) {
     if type(artifact) == "dict" {
         path := get(artifact, "path", "")
         if path == "" || !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "artifact_missing", "error": "bound artifact is missing or unsafe"} }
-        if file_size(path) > 67108864 || get(artifact, "bytes", -1) != file_size(path) { return {"ok": false, "code": "artifact_size_drift", "error": "bound artifact size is invalid or has drifted"} }
-        if sha256_file(path) != get(artifact, "sha256", "") { return {"ok": false, "code": "checksum_drift", "error": "bound artifact checksum drift detected"} }
+        current := artifact_metadata(path)
+        if !current["ok"] {
+            if current["code"] == "artifact_too_large" { return {"ok":false,"code":"artifact_size_drift","error":"bound artifact exceeds 64 MiB"} }
+            return current
+        }
+        if get(artifact,"bytes",-1) != current["value"]["bytes"] { return {"ok": false, "code": "artifact_size_drift", "error": "bound artifact size is invalid or has drifted"} }
+        if current["value"]["sha256"] != get(artifact,"sha256","") { return {"ok": false, "code": "checksum_drift", "error": "bound artifact checksum drift detected"} }
     }
     error := validate_command(record["command"], record["payload"], get(record, "artifact", null))
     if error != "" { return {"ok": false, "code": "domain_validation", "error": error} }
@@ -121,18 +132,28 @@ func export_result(value, parsed, p, state) {
     rendered := to_json_pretty(envelope(true, value, null, null, p["version"], p["contract_version"])) + "\n"
     if len(rendered) > 8388608 || utf8_size(rendered) > 8388608 { return {"ok": false, "code": "output_too_large", "error": "output exceeds 8 MiB"} }
     if output == "" { return {"ok": true, "value": value} }
+    leaf := basename(output)
+    if leaf == "" || leaf == "." || leaf == ".." || ends_with(output,"/") {
+        return {"ok":false,"code":"unsafe_output","error":"output must name a file"}
+    }
+    parent := dirname(output); if parent == "" { parent = "." }
+    if !path_is_dir(parent) { return {"ok":false,"code":"write_failed","error":"output parent must be an existing directory"} }
+    target_parent := path_absolute(parent)
     if path_is_dir(state) {
-        parts := split(output, "/"); parent := join(slice(parts, 0, len(parts) - 1), "/")
-        if parent == "" { parent = "."; if starts_with(output, "/") { parent = "/" } }
-        if path_is_dir(parent) {
-            target_parent := path_absolute(parent); state_root := path_absolute(state)
-            if target_parent == state_root || starts_with(target_parent, state_root + "/") { return {"ok": false, "code": "unsafe_output", "error": "exports must be outside managed state"} }
+        state_root := path_absolute(state)
+        if state_root == "/" || target_parent == state_root || starts_with(target_parent,state_root + "/") {
+            return {"ok":false,"code":"unsafe_output","error":"exports must be outside managed state"}
         }
     }
-    if file_exists(output) && path_is_symlink(output) { return {"ok": false, "code": "unsafe_output", "error": "output symlinks are not allowed"} }
-    if file_exists(output) && flag(parsed, "force", false) != true { return {"ok": false, "code": "output_exists", "error": "output exists; use --force only for intentional safe replacement"} }
+    target := join_path(target_parent,leaf)
+    mut link := false
+    try { link = path_is_symlink(target) } except error { link = false }
+    if link || (file_exists(target) && !path_is_file(target)) { return {"ok":false,"code":"unsafe_output","error":"existing output must be a regular non-symlink file"} }
+    force := flag(parsed,"force",false)
+    if file_exists(target) && !force { return {"ok":false,"code":"output_exists","error":"output exists; use --force only for intentional safe replacement"} }
     if flag(parsed,"dry-run",false) { return {"ok":true,"value":{"dry_run":true,"output":output,"bytes":utf8_size(rendered),"sha256":sha256(rendered)}} }
-    try { write_file_atomic(output, rendered, flag(parsed, "force", false)) } except error { return {"ok": false, "code": "write_failed", "error": "atomic export write failed"} }
+    try { write_file_atomic_beneath(target_parent,leaf,rendered,force) }
+    except error { return {"ok":false,"code":"write_failed","error":"atomic export write failed"} }
     return {"ok": true, "value": {"output": output, "bytes": utf8_size(rendered), "sha256": sha256(rendered)}}
 }
 
@@ -148,7 +169,7 @@ export func dispatch(command, parsed) {
         exported := export_result(result["value"],parsed,p,state)
         if exported["ok"] && !flag(parsed,"dry-run",false) {
             parent := dirname(flag(parsed,"output","")); if parent == "" { parent = "." }
-            try { sync_directory_beneath(parent,".") }
+            try { sync_directory_beneath(path_absolute(parent),".") }
             except error { return {"ok":false,"code":"backup_uncertain","error":"backup published but directory durability unconfirmed; preserve and verify the output","value":{"output":flag(parsed,"output",""),"published":true,"durability_confirmed":false}} }
             receipt := exported["value"]; receipt["durability_confirmed"] = true; exported["value"] = receipt
         }

@@ -44,6 +44,12 @@ dry_init := root + "-dry-init"
 check(dispatch("init",opts(["--state",dry_init,"--dry-run"]))["ok"] && !file_exists(dry_init), "init dry run creates no state")
 dry_export := root + "-dry-export"
 check(dispatch("export",opts(["--state",root,"--output",dry_export,"--dry-run"]))["ok"] && !file_exists(dry_export), "export dry run writes no file")
+dangling := output + ".dangling"
+link := spawn_process(["ln","-s",output+".missing",dangling],{"timeout_ms":5000,"max_output_bytes":1024})
+rejected := dispatch("export",opts(["--state",root,"--output",dangling,"--force"]))
+check(link.exitcode == 0 && !rejected["ok"] && rejected["code"] == "unsafe_output" && path_is_symlink(dangling), "force preserves a dangling output link")
+missing_parent := dispatch("export",opts(["--state",root,"--output",output+".missing/file.json","--dry-run"]))
+check(!missing_parent["ok"] && !path_is_dir(output+".missing"), "export preview checks the actual parent without writing")
 write_file(root + "/metadata.json","{\"tool\":\"foreign\",\"contract_version\":\"1.0.0\"}",true)
 check(!dispatch("snapshot",opts(["--state",root,"--input","fixtures/core.json","--actor","analyst","--dry-run"]))["ok"], "dry run validates existing state compatibility")
 print(to_string(passed) + " passed; " + to_string(failed) + " failed")

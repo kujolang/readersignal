@@ -17,5 +17,11 @@ validated := spawn_process([runtime,"run","readersignal.kujo","--","validate","-
 check(validated.exitcode == 0 && parse_json(validated.stdout)["ok"],"CLI restored evidence validates")
 refused := spawn_process([runtime,"run","readersignal.kujo","--","restore","--state",base + "/target","--id","snapshot-cli","--input",base + "/checkpoint.json","--actor","restorer","--json"],{"timeout_ms":10000,"max_output_bytes":4096})
 check(refused.exitcode == 1 && parse_json(refused.stdout)["error_code"] == "restore_conflict", "CLI restore conflict remains operational failure")
+launcher := path_absolute("bin/readersignal")
+link := spawn_process(["ln","-s",launcher,base+"/original"],{"timeout_ms":5000,"max_output_bytes":1024})
+check(link.exitcode == 0,"installed launcher can be linked")
+relative := spawn_process(["ln","-s","original",base+"/readersignal"],{"timeout_ms":5000,"max_output_bytes":1024})
+invoked := spawn_process(["./readersignal","--version","--json"],{"cwd":base,"env":{"KUJO_BIN":runtime},"timeout_ms":5000,"max_output_bytes":4096})
+check(relative.exitcode == 0 && invoked.exitcode == 0 && parse_json(invoked.stdout)["data"]["tool"] == "readersignal","symlinked launcher resolves the package from another working directory")
 print(to_string(passed) + " passed; " + to_string(failed) + " failed")
 if failed > 0 { exit(1) }

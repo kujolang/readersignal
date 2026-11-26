@@ -1,4 +1,19 @@
 #!/bin/sh
 set -eu
 KUJO_BIN=${KUJO_BIN:-kujo}
-exec "$KUJO_BIN" run "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/readersignal.kujo" -- "$@"
+entry=$0
+links=0
+while [ -L "$entry" ]; do
+    links=$((links + 1))
+    if [ "$links" -gt 40 ]; then
+        printf '%s\n' 'readersignal: launcher symlink chain is too long.' >&2
+        exit 1
+    fi
+    target=$(readlink -- "$entry")
+    case "$target" in
+        /*) entry=$target ;;
+        *) entry=$(dirname -- "$entry")/$target ;;
+    esac
+done
+root=$(CDPATH= cd -- "$(dirname -- "$entry")/.." && pwd -P)
+exec "$KUJO_BIN" run "$root/readersignal.kujo" -- "$@"

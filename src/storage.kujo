@@ -1,4 +1,6 @@
 from src.common import get, parse_object, safe_id, utf8_size, valid_timestamp
+from src.domain import validate_record_fields
+from src.profile import profile
 
 func ensure_tree(path) {
     if path == "" || path == "." { return "" }
@@ -150,7 +152,7 @@ func validate_intent(state,id,text) {
     record := record_result["value"]; event := event_result["value"]
     if get(record,"id","") != id || !valid_timestamp(get(record,"created_at",null)) || type(get(record,"actor",null)) != "string" { return storage_error("invalid_journal","invalid journal record identity") }
     if get(event,"schema_version","") != "1.0.0" || get(event,"event","") != "record.created" || get(event,"record_id","") != id || get(event,"actor",null) != record["actor"] || get(event,"at",null) != record["created_at"] || get(event,"record_sha256",null) != journal["record_sha256"] { return storage_error("invalid_journal","journal event does not match record") }
-    return {"ok":true,"journal":journal,"record_path":record_path(state,id),"event_path":event_path_for(state,record)}
+    return {"ok":true,"journal":journal,"record":record,"record_path":record_path(state,id),"event_path":event_path_for(state,record)}
 }
 
 func check_target(state, relative, expected, maximum) {
@@ -278,11 +280,15 @@ func read_record(state, id, checksum) {
     if !safe_id(id) { return {"ok": false, "code": "unsafe_id", "error": "unsafe record id"} }
     path := record_path(state, id)
     if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "not_found", "error": "record not found: " + id} }
-    size := file_size(path)
-    if size > 1048576 { return {"ok": false, "code": "record_too_large", "error": "record exceeds 1 MiB"} }
+    mut size := 0
     mut contents := ""
-    try { contents = read_file_beneath(state,"records/" + id + ".json",1048576) }
-    except error { return storage_error("record_read_failed","bounded record read failed: " + id) }
+    try {
+        size = file_size(path)
+        if size > 1048576 { return storage_error("record_too_large","record exceeds 1 MiB") }
+        contents = read_file_beneath(state,"records/" + id + ".json",1048576)
+    } except error {
+        return {"ok":false,"code":"record_read_failed","error":"bounded record read failed: "+id,"bytes":1048576}
+    }
     size = utf8_size(contents)
     mut record := null
     try { record = parse_json(contents) } except error { return {"ok":false,"code":"malformed_json","error":"record " + id + " is not valid JSON","bytes":size} }
@@ -358,6 +364,7 @@ export func backup_record(state,id) {
     event_text := read_file_beneath(state,"history/" + basename(event_path_for(state,loaded["value"])),65536)
     evidence := {"backup_version":"1.0.0","journal_version":"1.0.0","record_id":id,"record_text":record_text,"record_sha256":loaded["checksum"],"event_text":event_text}
     checked := validate_intent(state,id,to_json(evidence)); if !checked["ok"] { return checked }
+    fields := validate_record_fields(checked["record"],profile()); if !fields["ok"] { return fields }
     return {"ok":true,"value":evidence}
 }
 
@@ -366,8 +373,10 @@ export func restore_record(state,id,evidence,actor,dry_run,metadata) {
     if type(actor) != "string" || trim(actor) == "" || len(actor) > 256 || !regex_match(actor,"^[^\\x00-\\x1F\\x7F]+$") { return storage_error("actor_required","restore requires a bounded printable --actor") }
     if type(evidence) != "dict" || get(evidence,"backup_version","") != "1.0.0" { return storage_error("invalid_backup","unsupported backup format") }
     checked := validate_intent(state,id,to_json(evidence)); if !checked["ok"] { return checked }
+    record := checked["record"]
+    fields := validate_record_fields(record,profile()); if !fields["ok"] { return fields }
     checked = inspect_state(state,metadata); if !checked["ok"] { return checked }
-    if intent_exists(state,id) || occupied(record_path(state,id)) || occupied(event_path_for(state,parse_json(evidence["record_text"]))) { return storage_error("restore_conflict","restore requires an unused ID; restore into a separate state and preserve damaged evidence") }
+    if intent_exists(state,id) || occupied(record_path(state,id)) || occupied(event_path_for(state,record)) { return storage_error("restore_conflict","restore requires an unused ID; restore into a separate state and preserve damaged evidence") }
     if dry_run { return {"ok":true,"value":{"id":id,"dry_run":true,"checksum":evidence["record_sha256"]}} }
     checked = initialize(state,metadata); if !checked["ok"] { return checked }
     transaction := begin_evidence(state,id,evidence["record_text"],evidence["event_text"],evidence["record_sha256"])

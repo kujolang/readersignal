@@ -56,5 +56,29 @@ original_data["event_text"] = "  " + to_json(original_event) + "\n"; original["d
 format_backup := base + "/format.json"; write_file(format_backup,to_json(original),false)
 format_target := base + "/format-target"
 check(dispatch("restore",opts(["--state",format_target,"--id","snapshot-backup","--actor","restorer","--input",format_backup]))["ok"] && read_file(format_target + "/records/snapshot-backup.json") == original_data["record_text"] && read_file(format_target + "/history/" + event_name) == original_data["event_text"], "restore preserves noncanonical original serialization")
+malformed := parse_json(read_file(backup))
+malformed_data := malformed["data"]
+malformed_record := parse_json(malformed_data["record_text"])
+payload := malformed_record["payload"]; payload["metrics"] = []; malformed_record["payload"] = payload
+malformed_data["record_text"] = to_json(malformed_record)
+malformed_data["record_sha256"] = sha256(malformed_data["record_text"])
+malformed_event := parse_json(malformed_data["event_text"]); malformed_event["record_sha256"] = malformed_data["record_sha256"]
+malformed_data["event_text"] = to_json(malformed_event); malformed["data"] = malformed_data
+malformed_path := base+"/wrong-shape.json"
+write_file(malformed_path,to_json(malformed),false)
+wrong := dispatch("restore",opts(["--state",absent,"--id","snapshot-backup","--actor","restorer","--input",malformed_path]))
+check(!wrong["ok"] && wrong["code"] == "domain_validation" && !file_exists(absent),"matching event checksums cannot authorize invalid domain evidence")
+
+artifact := base+"/source-evidence.txt"
+write_file(artifact,"synthetic preserved evidence",false)
+attached := dispatch("snapshot",opts(["--state",source,"--id","snapshot-attached","--actor","original","--input","fixtures/core.json","--path",artifact]))
+check(attached["ok"] && attached["value"]["record"]["artifact"]["sha256"] == sha256("synthetic preserved evidence"),"artifact checkpoint binds exact bytes")
+attachment_backup := base+"/attachment.json"
+check(dispatch("backup",opts(["--state",source,"--id","snapshot-attached","--output",attachment_backup]))["ok"],"attached record can be backed up")
+delete_file(artifact)
+attachment_target := base+"/attachment-restored"
+check(dispatch("restore",opts(["--state",attachment_target,"--id","snapshot-attached","--actor","restorer","--input",attachment_backup]))["ok"],"record checkpoint restores without relocating its artifact")
+attachment_validation := dispatch("validate",opts(["--state",attachment_target,"--id","snapshot-attached"]))
+check(!attachment_validation["ok"] && attachment_validation["code"] == "artifact_missing","validation accurately reports missing external evidence after restore")
 print(to_string(passed) + " passed; " + to_string(failed) + " failed")
 if failed > 0 { exit(1) }

@@ -32,7 +32,7 @@ Hardening contracts add identifier-free aggregate adapter conformance, policy-ve
 - `compact_snapshots` limits the union of metric keys to the requested integer
   1..256 bound. The statistical, retention, adapter and receipt helpers are Kujo
   module APIs, not additional CLI commands. Retention returns decisions; it does
-  not delete records. `benchmark_compaction` now calls actual compaction.
+  not delete records. `benchmark_compaction` now calls actual compaction. The PressWire receipt helper uses the runtime’s constant-time HMAC verifier. Signatures remain lowercase hexadecimal.
 
 ## Journal recovery and runtime upgrade (2026-09-22 follow-up)
 

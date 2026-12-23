@@ -1,13 +1,13 @@
 # ReaderSignal
 
-[![Version](https://img.shields.io/badge/version-0.3.0-black)](VERSION)
+[![Version](https://img.shields.io/badge/version-0.3.1-black)](VERSION)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![built with Kujo](https://img.shields.io/badge/built%20with-Kujo-white.svg)](https://github.com/kujolang/kujo)
 [![CI](https://github.com/kujolang/readersignal/actions/workflows/validate.yml/badge.svg)](https://github.com/kujolang/readersignal/actions/workflows/validate.yml)
 
 ReaderSignal is a local-first Kujo tool for privacy-bounded measurement snapshots, feedback, comparisons, and evidence-linked learning. It has no required hosted service, database server, model key, or sibling-tool dependency.
 
-Latest release: [v0.3.0](https://github.com/kujolang/readersignal/releases/tag/v0.3.0). See the [changelog](CHANGELOG.md) for upgrade details. Existing 0.1.0 and 0.2.0 records remain readable; stop older writers and run `init` before using an existing state directory with this release.
+Latest release: [v0.3.1](https://github.com/kujolang/readersignal/releases/tag/v0.3.1). See the [changelog](CHANGELOG.md) for upgrade details. Existing 0.1.0, 0.2.0 and 0.3.0 records remain readable; stop older writers and run `init` before using an existing state directory with this release.
 
 ## Production capabilities
 
@@ -18,11 +18,11 @@ See the [production review](docs/PRODUCTION_READINESS_REVIEW.md) and completed [
 ## Quick install
 
 Requires POSIX Kujo 1.5.0 with locking, bounded paging and `sync_directory_beneath`: revision
-`d501c2c46c51718ee10c4434f6cf9750bbd81453` (the CI pin) or a compatible newer
-build. Version 1.5.0 alone does not identify these preview APIs.
+`d501c2c46c51718ee10c4434f6cf9750bbd81453` (minimum revision) or a compatible newer
+build. CI tests Kujo 1.11.0. Version 1.5.0 alone does not identify these preview APIs.
 
 ```bash
-git clone --branch v0.3.0 https://github.com/kujolang/readersignal.git
+git clone --branch v0.3.1 https://github.com/kujolang/readersignal.git
 cd readersignal
 export KUJO_BIN=/absolute/path/to/kujo
 export PATH="$PWD/bin:$PATH"

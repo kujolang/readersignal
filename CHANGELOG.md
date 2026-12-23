@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 - 2026-12-23
+
+- Verify compatibility with Kujo 1.11.0 and run CI against the checksum-verified release.
+- Verify PressWire receipts, validate checkpoint records before restore, bound hashing and confine exports.
+- Resolve installed launchers through symlink chains and reject occupied dangling paths.
+
 ## 0.3.0 - 2026-09-26
 
 - Added journal-backed crash recovery and read-only recovery diagnostics, with regression coverage at eight interruption boundaries.
